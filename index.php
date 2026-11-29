@@ -139,7 +139,7 @@ html,body{min-height:100%;background:#052e16}
    </div>
    <div id="registerBox" class="hidden">
     <h2>Create Account</h2><p class="auth-subtitle">Register here to reserve a truck online.</p>
-    <label for="regName">Full name123</label><div class="input-wrap"><input id="regName" placeholder="Your full name" autocomplete="name"></div>
+    <label for="regName">Full name</label><div class="input-wrap"><input id="regName" placeholder="Your full name" autocomplete="name"></div>
     <label for="regEmail">Email</label><div class="input-wrap"><input id="regEmail" type="email" placeholder="you@example.com" autocomplete="email"></div>
     <label for="regPassword">Password</label><div class="input-wrap"><input id="regPassword" type="password" placeholder="At least 6 characters" autocomplete="new-password"></div>
     <label for="regConfirm">Confirm Password</label><div class="input-wrap"><input id="regConfirm" type="password" placeholder="Repeat password" autocomplete="new-password"></div>
