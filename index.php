@@ -139,7 +139,7 @@ html,body{min-height:100%;background:#052e16}
    </div>
    <div id="registerBox" class="hidden">
     <h2>Create Account</h2><p class="auth-subtitle">Register here to reserve a truck online.</p>
-    <label for="regName">Full Name</label><div class="input-wrap"><input id="regName" placeholder="Your full name" autocomplete="name"></div>
+    <label for="regName">Full hotdogName</label><div class="input-wrap"><input id="regName" placeholder="Your full name" autocomplete="name"></div>
     <label for="regEmail">Email</label><div class="input-wrap"><input id="regEmail" type="email" placeholder="you@example.com" autocomplete="email"></div>
     <label for="regPassword">Password</label><div class="input-wrap"><input id="regPassword" type="password" placeholder="At least 6 characters" autocomplete="new-password"></div>
     <label for="regConfirm">Confirm Password</label><div class="input-wrap"><input id="regConfirm" type="password" placeholder="Repeat password" autocomplete="new-password"></div>
@@ -324,5 +324,6 @@ async function changeTruckStatus(id,status){
  alert('Truck status updated to '+status+'.');
  trucks();
 }
+
 async function addTruck(){let code=prompt('Truck code, e.g. TRK-007');if(!code)return;let plate=prompt('Plate number');let type=prompt('Truck type','6-Wheeled Cargo Truck');let cap=prompt('Capacity in tons','10');let f=new FormData();f.append('action','add');f.append('truck_code',code);f.append('plate_number',plate);f.append('truck_type',type);f.append('capacity_tons',cap);let x=await api('api/trucks.php',{method:'POST',body:f});if(!x.success)alert(x.message);trucks()}
 </script></body></html>
