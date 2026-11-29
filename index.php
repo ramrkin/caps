@@ -185,14 +185,48 @@ async function login(){
  let f=new FormData();f.append('action','login');f.append('email',email.value.trim());f.append('password',password.value);
  let x=await api('api/auth.php',{method:'POST',body:f});
  if(!x.success){loginMsg.className='error';loginMsg.textContent=x.message;return}
- me=x.user;document.getElementById('login').classList.add('hidden');document.getElementById('app').classList.remove('hidden');
+ startApp(x.user,pageFromUrl());
+}
+function pageFromUrl(){return new URLSearchParams(window.location.search).get('page')||'home'}
+function setPageUrl(page,replace=false){
+ const url=new URL(window.location.href);
+ if(page==='home')url.searchParams.delete('page');else url.searchParams.set('page',page);
+ history[replace?'replaceState':'pushState']({page},'',url);
+}
+function startApp(user,requestedPage){
+ me=user;document.getElementById('login').classList.add('hidden');document.getElementById('app').classList.remove('hidden');
  document.getElementById('userName').textContent=me.name;document.getElementById('userRole').textContent=me.role==='admin'?'Administrator':'Customer';
  const navElement=document.getElementById('nav');navElement.innerHTML='';
  let items=me.role==='admin'?[['home','Dashboard','dashboard'],['trucks','Truck Inventory','truck'],['reservations','Reservations','calendar'],['reports','Reports','chart'],['notifications','Notifications','clock'],['logout','Logout','logout']]:[['home','Dashboard','dashboard'],['trucks','Available Trucks','truck'],['reservePage','Reserve a Truck','plus'],['mine','My Reservations','calendar'],['account','Account Information','user'],['notifications','Notifications','clock'],['logout','Logout','logout']];
- items.forEach(i=>{let b=document.createElement('button');b.innerHTML=icon(i[2])+`<span>${i[1]}</span>`+(i[0]==='notifications'?'<span id="notificationCount" class="badge">0</span>':'');b.onclick=()=>{navElement.querySelectorAll('button').forEach(n=>n.classList.remove('active'));b.classList.add('active');currentView=i[0];window[i[0]]()};navElement.appendChild(b)});
- navElement.querySelector('button')?.click();clearInterval(pollTimer);pollTimer=setInterval(async()=>{if(!me||document.hidden)return;try{const n=await api('api/notifications.php?action=count'),b=document.getElementById('notificationCount');if(b)b.textContent=n.unread||0;if(currentView==='trucks'){quietRefresh=true;await trucks(liveTruckStart,liveTruckEnd);quietRefresh=false}else if(['home','reservations','mine'].includes(currentView)){quietRefresh=true;await window[currentView]();quietRefresh=false}}catch(e){quietRefresh=false}},2500)
+ items.forEach(i=>{let b=document.createElement('button');b.dataset.page=i[0];b.innerHTML=icon(i[2])+`<span>${i[1]}</span>`+(i[0]==='notifications'?'<span id="notificationCount" class="badge">0</span>':'');b.onclick=()=>i[0]==='logout'?logout():navigateTo(i[0]);navElement.appendChild(b)});
+ navigateTo(requestedPage,true);clearInterval(pollTimer);pollTimer=setInterval(async()=>{if(!me||document.hidden)return;try{const n=await api('api/notifications.php?action=count'),b=document.getElementById('notificationCount');if(b)b.textContent=n.unread||0;if(currentView==='trucks'){quietRefresh=true;await trucks(liveTruckStart,liveTruckEnd);quietRefresh=false}else if(['home','reservations','mine'].includes(currentView)){quietRefresh=true;await window[currentView]();quietRefresh=false}}catch(e){quietRefresh=false}},2500)
 }
-async function logout(){let f=new FormData();f.append('action','logout');await api('api/auth.php',{method:'POST',body:f});location.reload()}
+function navigateTo(page,replaceUrl=false){
+ const navElement=document.getElementById('nav'),buttons=Array.from(navElement.querySelectorAll('button'));
+ if(!buttons.some(item=>item.dataset.page===page)||typeof window[page]!=='function'){
+  page='home';
+  replaceUrl=true;
+ }
+ if(!buttons.some(item=>item.dataset.page===page))page='home';
+ if(replaceUrl||page!==pageFromUrl())setPageUrl(page,replaceUrl);
+ navElement.querySelectorAll('button').forEach(item=>item.classList.toggle('active',item.dataset.page===page));
+ currentView=page;
+ window[page]();
+}
+async function restoreSession(){
+ try{
+  const result=await api('api/auth.php?action=session');
+  if(result.success)startApp(result.user,pageFromUrl());
+ }catch(e){
+  if(e.message!=='Please log in.'){
+   loginMsg.className='error';
+   loginMsg.textContent=e.message;
+  }
+ }
+}
+window.addEventListener('popstate',()=>{if(me)navigateTo(pageFromUrl(),true)});
+restoreSession();
+async function logout(){let f=new FormData();f.append('action','logout');await api('api/auth.php',{method:'POST',body:f});const url=new URL(window.location.href);url.searchParams.delete('page');window.location.replace(url.href)}
 function icon(name){const paths={dashboard:'<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/>',truck:'<path d="M3 6h11v11H3zM14 10h4l3 3v4h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',chart:'<path d="M4 19V5m0 14h17"/><path d="m7 15 4-4 3 2 6-7"/>',plus:'<circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',wrench:'<path d="M14 6a5 5 0 0 0 6 6L11 21a2 2 0 0 1-3-3l9-9a5 5 0 0 0-6-6l3 3-3 3-3-3a5 5 0 0 0 6 0Z"/>',logout:'<path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/>'};return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.dashboard}</svg>`}
 function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function set(x){document.getElementById('content').innerHTML=x;if(!quietRefresh)window.scrollTo({top:0,behavior:'smooth'})}

@@ -1,7 +1,26 @@
 <?php
 header('Content-Type: application/json'); session_start();
 require_once __DIR__.'/../config/db.php';
-$action=$_POST['action']??'';
+$action=$_POST['action']??$_GET['action']??'';
+
+if($action==='session'){
+  if(empty($_SESSION['user_id'])){
+    http_response_code(401);
+    exit(json_encode(['success'=>false,'message'=>'Please log in.']));
+  }
+  $stmt=$pdo->prepare('SELECT id,name,email,role FROM users WHERE id=? LIMIT 1');
+  $stmt->execute([$_SESSION['user_id']]);
+  $u=$stmt->fetch();
+  if(!$u || !in_array($u['role'],['admin','customer'],true)){
+    $_SESSION=[];
+    session_destroy();
+    http_response_code(401);
+    exit(json_encode(['success'=>false,'message'=>'Please log in.']));
+  }
+  $_SESSION['role']=$u['role'];
+  $_SESSION['name']=$u['name'];
+  exit(json_encode(['success'=>true,'user'=>['id'=>$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role']]]));
+}
 
 if($action==='register'){
   $name=trim($_POST['name']??'');
