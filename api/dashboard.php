@@ -1,0 +1,6 @@
+<?php
+header('Content-Type: application/json');session_start();require_once __DIR__.'/../config/db.php';
+if(empty($_SESSION['user_id'])||$_SESSION['role']!=='admin'){http_response_code(403);exit(json_encode(['success'=>false]));}
+$stats=[];
+foreach(['Total Trucks'=>"SELECT COUNT(*) c FROM trucks",'Available'=>"SELECT COUNT(*) c FROM trucks t WHERE t.status<>'Maintenance' AND NOT EXISTS(SELECT 1 FROM reservations r WHERE r.truck_id=t.id AND r.status IN ('Pending','Approved','Rented','Overdue') AND r.start_date<=CURDATE() AND r.end_date>=CURDATE())",'Reserved'=>"SELECT COUNT(DISTINCT truck_id) c FROM reservations WHERE status IN ('Pending','Approved','Rented','Overdue') AND start_date<=CURDATE() AND end_date>=CURDATE()",'Maintenance'=>"SELECT COUNT(*) c FROM trucks WHERE status='Maintenance'",'Reservations'=>"SELECT COUNT(*) c FROM reservations",'Pending Requests'=>"SELECT COUNT(*) c FROM reservations WHERE status='Pending'",'Active Rentals'=>"SELECT COUNT(*) c FROM reservations WHERE status='Rented'",'Overdue'=>"SELECT COUNT(*) c FROM reservations WHERE status='Overdue'"] as $k=>$sql)$stats[$k]=(int)$pdo->query($sql)->fetch()['c'];
+echo json_encode(['success'=>true,'stats'=>$stats]);

@@ -1,0 +1,9 @@
+ADMIN TRUCK MAINTENANCE CONTROL
+================================
+Admin can edit a truck's status:
+- Available
+- Reserved
+- Maintenance
+
+Maintenance trucks are unavailable to customers during reservation checks.
+Changing the status does not expose customer reservation details.

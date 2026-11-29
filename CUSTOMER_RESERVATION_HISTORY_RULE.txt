@@ -1,0 +1,3 @@
+Customers can see ONLY their own reservations.
+Their reservations remain visible after Pending, Approved, Rejected, Completed, or Cancelled.
+Admins can see all reservations.
