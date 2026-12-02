@@ -1,6 +1,6 @@
 # Acceptance runbook
 
-Run against a disposable database after importing `database/schema.sql` or applying `database/rental_tracking_update.sql`. Use two customer accounts and an admin account. Keep two trucks available and choose future dates. Do not run against production data.
+Run against a disposable database after importing `database/schema.sql`, applying `database/rental_tracking_update.sql` if needed, and applying `database/booking_abuse_update.sql`. Use two customer accounts and an admin account. Keep two trucks available and choose future dates. Do not run against production data.
 
 1. **Concurrent last truck:** submit the same truck and dates from both customer sessions at nearly the same time. Expected: one pending reservation succeeds, the other receives HTTP 409, and the overlap count in `database/acceptance_checks.sql` remains zero.
 2. **Available truck:** submit a valid reservation. Expected: it is pending and no longer appears for overlapping date searches.
@@ -11,5 +11,13 @@ Run against a disposable database after importing `database/schema.sql` or apply
 7. **Role denial:** request `api/dashboard.php` as a customer and `api/reservations.php?action=all` as a customer. Expected: HTTP 403.
 8. **Invalid fields:** submit missing fields, malformed dates, and invalid contact number. Expected: HTTP 422 with a correction message.
 9. **Refresh and direct page access:** while signed in as an admin, open Truck Inventory, Reservations, and Reports from the navigation and refresh each page. Expected: the same page remains open and its `?page=` URL is retained. Open `index.php?page=reports` directly in a new tab; expected: the Reports page loads. Repeat `index.php?page=trucks` as a customer; expected: Available Trucks loads. As a customer, open `index.php?page=reports`; expected: access falls back to the customer Dashboard. While signed out, open `index.php?page=reports`; expected: the login screen appears, and after a successful admin login the requested Reports page opens. Browser Back/Forward should follow page navigation.
+
+10. **Exact duplicate and idempotency:** submit an active reservation, then submit it again with a new request key; expected HTTP 409 and a duplicate event. Retry with the original key and identical payload; expected the original reservation ID, with no second reservation or notification. Reuse the key with different data; expected HTTP 409.
+11. **Same-user overlap:** submit a reservation on one truck, then request an overlapping date range on another truck from the same account. Expected HTTP 409; a later non-overlapping range remains allowed.
+12. **Repeated submissions and cooldown:** submit at least the configured attempt threshold (default 8 in 10 minutes) using distinct request keys. Expected a short configured booking cooldown, an audit event, and generic client messaging. Confirm another customer remains able to book.
+13. **Customer cancellation and authorization:** cancel an owned Pending or Approved reservation from My Reservations. Expected status Cancelled and an audit entry. Try the same endpoint with another customer's reservation ID; expected HTTP 403 and an audit event without changing the reservation. Cancellation of rented/returned bookings must be rejected.
+14. **Repeated cancellation review:** cancel the configured threshold of reservations within 30 days (default 3). Expected the user to appear in Booking Safety for review, without a permanent ban.
+15. **Administrator review/restriction:** mark an event reviewed, temporarily restrict a customer, confirm that their create request is rejected, restore the account, and confirm booking works again. Confirm all actions require a valid CSRF token and admin role.
+16. **Legitimate multiple bookings:** one customer books separate, non-overlapping periods. Expected both requests succeed, subject to the configured rate limit.
 
 Run `database/acceptance_checks.sql` after the scenarios. Booking accuracy target is 100% (zero overlapping active reservations per truck); transaction closure checks should be zero. Measure response and polling latency in the browser network panel; target is <=3 seconds. These checks require a running MySQL database and authenticated browser sessions; they are not executed automatically by the app.

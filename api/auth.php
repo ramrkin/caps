@@ -19,7 +19,8 @@ if($action==='session'){
   }
   $_SESSION['role']=$u['role'];
   $_SESSION['name']=$u['name'];
-  exit(json_encode(['success'=>true,'user'=>['id'=>$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role']]]));
+  if(empty($_SESSION['csrf_token'])) $_SESSION['csrf_token']=bin2hex(random_bytes(32));
+  exit(json_encode(['success'=>true,'csrf_token'=>$_SESSION['csrf_token'],'user'=>['id'=>$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role']]]));
 }
 
 if($action==='register'){
@@ -45,8 +46,8 @@ if($action==='login'){
   if(!$u || !password_verify($password,$u['password_hash'])){
     http_response_code(401); exit(json_encode(['success'=>false,'message'=>'Invalid email or password.']));
   }
-  session_regenerate_id(true); $_SESSION['user_id']=$u['id']; $_SESSION['role']=$u['role']; $_SESSION['name']=$u['name'];
-  exit(json_encode(['success'=>true,'user'=>['id'=>$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role']]]));
+  session_regenerate_id(true); $_SESSION['user_id']=$u['id']; $_SESSION['role']=$u['role']; $_SESSION['name']=$u['name']; $_SESSION['csrf_token']=bin2hex(random_bytes(32));
+  exit(json_encode(['success'=>true,'csrf_token'=>$_SESSION['csrf_token'],'user'=>['id'=>$u['id'],'name'=>$u['name'],'email'=>$u['email'],'role'=>$u['role']]]));
 }
 if($action==='logout'){session_destroy();exit(json_encode(['success'=>true]));}
 exit(json_encode(['success'=>false,'message'=>'Unknown action.']));

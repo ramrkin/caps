@@ -153,7 +153,7 @@ html,body{min-height:100%;background:#052e16}
 </div>
 <div id="app" class="app-shell hidden"><header class="top"><div class="top-brand"><img class="top-logo" src="assets/hypervic-logo.png" alt="Hypervic Trucking Services"><span class="top-divider"></span><span class="top-caption">Equipment Rental &amp; Inventory</span></div><div class="top-user"><div class="user-meta"><span id="userName" class="user-name"></span><span id="userRole" class="role-label"></span></div><button class="top-logout" onclick="logout()">Logout</button></div></header><div class="wrap"><aside><div class="nav-brand"><img src="assets/hypervic-logo-white.png" alt="Hypervic Trucking Services"></div><nav id="nav" aria-label="Main navigation"></nav></aside><main id="content"></main></div></div>
 <script>
-let me=null,currentView="home",quietRefresh=false,pollTimer=null,liveTruckStart="",liveTruckEnd="";
+let me=null,currentView="home",quietRefresh=false,pollTimer=null,liveTruckStart="",liveTruckEnd="",csrfToken='',reservationRequestKey='';
 function togglePassword(){
  let field=document.getElementById('password'),button=document.querySelector('.password-toggle'),show=field.type==='password';
  field.type=show?'text':'password';button.setAttribute('aria-pressed',String(show));button.setAttribute('aria-label',show?'Hide password':'Show password');
@@ -161,6 +161,7 @@ function togglePassword(){
 document.getElementById('copyrightYear').textContent=new Date().getFullYear();
 async function api(url,opt={}){
  try{
+  if(opt.method&&opt.method.toUpperCase()==='POST'&&csrfToken){opt.headers={...(opt.headers||{}),'X-CSRF-Token':csrfToken}}
   let r=await fetch(url,opt);
   let text=await r.text();
   let data; try{data=JSON.parse(text)}catch(e){throw new Error('Server returned an invalid response: '+text.substring(0,200))}
@@ -185,6 +186,7 @@ async function login(){
  let f=new FormData();f.append('action','login');f.append('email',email.value.trim());f.append('password',password.value);
  let x=await api('api/auth.php',{method:'POST',body:f});
  if(!x.success){loginMsg.className='error';loginMsg.textContent=x.message;return}
+ csrfToken=x.csrf_token||'';
  startApp(x.user,pageFromUrl());
 }
 function pageFromUrl(){return new URLSearchParams(window.location.search).get('page')||'home'}
@@ -197,7 +199,7 @@ function startApp(user,requestedPage){
  me=user;document.getElementById('login').classList.add('hidden');document.getElementById('app').classList.remove('hidden');
  document.getElementById('userName').textContent=me.name;document.getElementById('userRole').textContent=me.role==='admin'?'Administrator':'Customer';
  const navElement=document.getElementById('nav');navElement.innerHTML='';
- let items=me.role==='admin'?[['home','Dashboard','dashboard'],['trucks','Truck Inventory','truck'],['reservations','Reservations','calendar'],['reports','Reports','chart'],['notifications','Notifications','clock'],['logout','Logout','logout']]:[['home','Dashboard','dashboard'],['trucks','Available Trucks','truck'],['reservePage','Reserve a Truck','plus'],['mine','My Reservations','calendar'],['account','Account Information','user'],['notifications','Notifications','clock'],['logout','Logout','logout']];
+ let items=me.role==='admin'?[['home','Dashboard','dashboard'],['trucks','Truck Inventory','truck'],['reservations','Reservations','calendar'],['abuse','Booking Safety','clock'],['reports','Reports','chart'],['notifications','Notifications','clock'],['logout','Logout','logout']]:[['home','Dashboard','dashboard'],['trucks','Available Trucks','truck'],['reservePage','Reserve a Truck','plus'],['mine','My Reservations','calendar'],['account','Account Information','user'],['notifications','Notifications','clock'],['logout','Logout','logout']];
  items.forEach(i=>{let b=document.createElement('button');b.dataset.page=i[0];b.innerHTML=icon(i[2])+`<span>${i[1]}</span>`+(i[0]==='notifications'?'<span id="notificationCount" class="badge">0</span>':'');b.onclick=()=>i[0]==='logout'?logout():navigateTo(i[0]);navElement.appendChild(b)});
  navigateTo(requestedPage,true);clearInterval(pollTimer);pollTimer=setInterval(async()=>{if(!me||document.hidden)return;try{const n=await api('api/notifications.php?action=count'),b=document.getElementById('notificationCount');if(b)b.textContent=n.unread||0;if(currentView==='trucks'){quietRefresh=true;await trucks(liveTruckStart,liveTruckEnd);quietRefresh=false}else if(['home','reservations','mine'].includes(currentView)){quietRefresh=true;await window[currentView]();quietRefresh=false}}catch(e){quietRefresh=false}},2500)
 }
@@ -216,7 +218,7 @@ function navigateTo(page,replaceUrl=false){
 async function restoreSession(){
  try{
   const result=await api('api/auth.php?action=session');
-  if(result.success)startApp(result.user,pageFromUrl());
+  if(result.success){csrfToken=result.csrf_token||'';startApp(result.user,pageFromUrl())}
  }catch(e){
   if(e.message!=='Please log in.'){
    loginMsg.className='error';
@@ -277,6 +279,7 @@ async function filterTrucks(){
   trucks(a,b);
 }
 async function reservePage(id='',selectedStart='',selectedEnd=''){
+  reservationRequestKey=crypto.randomUUID();
   let x=await api('api/trucks.php?action=list');
   set(`${pageHeading('Reserve a Truck','Share your trip details and check date-based availability.')}<div class="panel"><div class="formgrid">
   <div><label>Truck</label><select id="truck">${x.trucks.filter(t=>t.status!=='Maintenance').map(t=>`<option value="${t.id}" ${String(t.id)===String(id)?'selected':''}>${t.truck_code} - ${t.plate_number}</option>`).join('')}</select></div>
@@ -287,13 +290,13 @@ async function reservePage(id='',selectedStart='',selectedEnd=''){
   <div><label>Destination</label><input id="destination" placeholder="Destination"></div>
   <div><label>Contact Number</label><input id="contact_number" placeholder="09123456789"></div>
   <div><label>Additional Notes</label><input id="notes" placeholder="Optional"></div></div>
-  <p id="msg" aria-live="polite"></p><button class="primary" onclick="check()">Check Availability</button> <button class="success" onclick="submitRes()">Submit Reservation</button></div>`);
+  <p id="msg" aria-live="polite"></p><button class="primary" onclick="check()">Check Availability</button> <button id="submitReservation" class="success" onclick="submitRes()">Submit Reservation</button></div>`);
 }
 async function check(){
   if(!truck.value||!start.value||!end.value){msg.className='error';msg.textContent='Please select a truck, start date, and end date.';return;}
   if(start.value>end.value){msg.className='error';msg.textContent='End Date must be on or after Start Date.';return;}
   let x=await api(`api/reservations.php?action=check&truck_id=${encodeURIComponent(truck.value)}&start_date=${encodeURIComponent(start.value)}&end_date=${encodeURIComponent(end.value)}`);
-  msg.className=x.available?'ok':'error';msg.textContent=x.available?'Ã¢Å“â€¦ Truck is available for the selected dates.':'Ã¢ÂÅ’ Truck is already in use/reserved during the selected dates.';
+  msg.className=x.available?'ok':'error';msg.textContent=x.available?'Truck is available for the selected dates.':'This truck is already reserved for those dates. Choose another date range or truck.';
 }
 async function submitRes(){
  try{
@@ -305,14 +308,21 @@ async function submitRes(){
   if(data.start_date>data.end_date){m.className='error';m.textContent='End date must be on or after start date.';return}
   const phone=data.contact_number.replace(/[\s-]/g,''); if(!/^(09\d{9}|\+639\d{9}|639\d{9})$/.test(phone)){m.className='error';m.textContent='Please enter a valid Philippine mobile number.';return}
   m.className='';m.textContent='Submitting reservation...';
-  const f=new FormData(); Object.entries(data).forEach(([k,v])=>f.append(k,v)); f.append('action','create');
+  const button=get('submitReservation');if(button.disabled)return;button.disabled=true;
+  const f=new FormData(); Object.entries(data).forEach(([k,v])=>f.append(k,v)); f.append('action','create');f.append('idempotency_key',reservationRequestKey);
   const x=await api('api/reservations.php',{method:'POST',body:f});
   if(!x.success){m.className='error';m.textContent='Ã¢ÂÅ’ '+(x.message||'Reservation could not be submitted.');return}
-  m.className='ok';m.textContent='Ã¢Å“â€¦ Reservation submitted successfully. Status: Pending.';
+  m.className='ok';m.textContent='Reservation submitted successfully. Status: Pending.';
   setTimeout(mine,1200);
- }catch(e){const m=document.getElementById('msg');if(m){m.className='error';m.textContent='Ã¢ÂÅ’ System error: '+e.message}}
+ }catch(e){const m=document.getElementById('msg');if(m){m.className='error';m.textContent=e.message||'The reservation could not be submitted. Please try again.'}}
 }
-async function mine(){let x=await api('api/reservations.php?action=mine');set(pageHeading('My Reservations','Review the status and dates of your bookings.')+`<div class="data-table-wrap"><table><thead><tr><th>ID</th><th>Truck</th><th>Start Date</th><th>End Date</th><th>Purpose</th><th>Status</th></tr></thead><tbody>${reservationRows(x.reservations,false)}</tbody></table></div>`)}
+async function mine(){let x=await api('api/reservations.php?action=mine');const rows=x.reservations||[];set(pageHeading('My Reservations','Review the status and dates of your bookings.')+`<div class="data-table-wrap"><table><thead><tr><th>ID</th><th>Truck</th><th>Start Date</th><th>End Date</th><th>Purpose</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.length?rows.map(r=>`<tr><td>#${esc(r.id)}</td><td>${esc(r.truck_code)}</td><td>${esc(r.start_date)}</td><td>${esc(r.end_date)}</td><td>${esc(r.purpose)}</td><td>${statusBadge(r.status)}</td><td>${['Pending','Approved'].includes(r.status)?`<button class="danger" onclick="cancelMine(${Number(r.id)})">Cancel</button>`:'—'}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="7">No reservations to show yet.</td></tr>'}</tbody></table></div>`)}
+async function cancelMine(id){if(!confirm('Cancel this reservation?'))return;const f=new FormData();f.append('action','cancel_mine');f.append('id',id);const x=await api('api/reservations.php',{method:'POST',body:f});alert(x.message||'Unable to cancel.');if(x.success)mine()}
+async function abuse(){const x=await api('api/reservations.php?action=abuse_events');const s=x.stats||{},events=x.events||[],repeat=x.repeated_cancellations||[],restrictions=x.restrictions||[];set(pageHeading('Booking Safety','Review suspicious booking activity and temporary restrictions.')+`<div class="stat-grid">${Object.entries(s).map(([k,v])=>`<article class="stat-card"><div class="stat-top"><span>${esc(k)}</span></div><strong>${Number(v)}</strong></article>`).join('')}</div><div class="panel"><h3>Accounts with repeated cancellations (30 days)</h3>${repeat.length?repeat.map(u=>`<div class="summary-row"><span><strong>${esc(u.name)}</strong> · ${esc(u.email)} · ${u.cancellation_count} cancellations</span><button onclick="viewUserHistory(${Number(u.id)})">Booking history</button> <button class="primary" onclick="restrictAccount(${Number(u.id)})">Restrict 15 min</button></div>`).join(''):'<p>No repeated cancellation patterns found.</p>'}</div><div class="panel"><h3>Current temporary restrictions</h3>${restrictions.length?restrictions.map(u=>`<div class="summary-row"><span><strong>${esc(u.name)}</strong> · until ${esc(u.restricted_until)} · ${esc(u.reason)}</span><button onclick="restoreAccount(${Number(u.user_id)})">Restore</button></div>`).join(''):'<p>No accounts are currently restricted.</p>'}</div><div class="data-table-wrap"><table><thead><tr><th>Time</th><th>User</th><th>Event</th><th>Reason</th><th>Reservation</th><th>Review</th><th>Action</th></tr></thead><tbody>${events.length?events.map(a=>`<tr><td>${esc(a.created_at)}</td><td>${esc(a.name)}<br>${esc(a.email)}</td><td>${esc(a.event_type)}</td><td>${esc(a.reason||'—')}</td><td>${a.reservation_id?'#'+esc(a.reservation_id):'—'}</td><td>${a.reviewed_at?'Reviewed':'Open'}</td><td><button onclick="viewUserHistory(${Number(a.user_id)})">History</button> ${a.reviewed_at?'':`<button onclick="reviewAttempt(${Number(a.id)})">Mark reviewed</button>`}${a.event_type==='created'&&['Pending','Approved'].includes(a.reservation_status)?` <button class="danger" onclick="decision(${Number(a.reservation_id)},'cancel')">Cancel</button>`:''}${!a.reviewed_at?` <button class="primary" onclick="restrictAccount(${Number(a.user_id)})">Restrict</button>`:''}</td></tr>`).join(''):'<tr><td colspan="7" class="empty-state">No activity to review.</td></tr>'}</tbody></table></div>`)}
+async function viewUserHistory(id){const x=await api(`api/reservations.php?action=user_history&user_id=${encodeURIComponent(id)}`);const rows=x.reservations||[];alert(rows.length?rows.map(r=>`#${r.id} · ${r.truck_code} · ${r.start_date} to ${r.end_date} · ${r.status} · ${r.purpose}`).join('\n'):'No reservation history found.')}
+async function reviewAttempt(id){const f=new FormData();f.append('action','review_attempt');f.append('id',id);const x=await api('api/reservations.php',{method:'POST',body:f});if(!x.success)alert(x.message);abuse()}
+async function restrictAccount(id){if(!confirm('Temporarily restrict this customer from booking for 15 minutes?'))return;const f=new FormData();f.append('action','restrict_user');f.append('user_id',id);f.append('minutes','15');f.append('reason','Administrator review');const x=await api('api/reservations.php',{method:'POST',body:f});alert(x.message);abuse()}
+async function restoreAccount(id){if(!confirm('Restore booking privileges for this customer?'))return;const f=new FormData();f.append('action','restore_user');f.append('user_id',id);const x=await api('api/reservations.php',{method:'POST',body:f});alert(x.message);abuse()}
 async function reservations(){let x=await api('api/reservations.php?action=all');set(pageHeading('Reservations','Review requests and manage reservation status.')+`<div class="data-table-wrap"><table><thead><tr><th>ID</th><th>Customer</th><th>Truck</th><th>Start Date</th><th>End Date</th><th>Purpose</th><th>Status</th><th>Actions</th></tr></thead><tbody>${x.reservations.length?x.reservations.map(r=>`<tr><td>#${esc(r.id)}</td><td>${esc(r.customer)}</td><td>${esc(r.truck_code)}</td><td>${esc(r.start_date)}</td><td>${esc(r.end_date)}</td><td>${esc(r.purpose)}</td><td>${statusBadge(r.status)}</td><td>${r.status==='Pending'?`<button class="success" onclick="decision(${Number(r.id)},'approve')">Approve</button> <button class="danger" onclick="decision(${Number(r.id)},'reject')">Reject</button> `:''}${r.status==='Approved'?`<button class="success" onclick="decision(${Number(r.id)},'rent')">Release as Rented</button> `:''}${['Rented','Overdue'].includes(r.status)?`<button class="success" onclick="recordReturn(${Number(r.id)})">Record Return</button> `:''}${['Pending','Approved'].includes(r.status)?`<button class="danger" onclick="decision(${Number(r.id)},'cancel')">Cancel</button>`:''}</td></tr>`).join(''):'<tr><td class="empty-state" colspan="8">No reservations have been submitted.</td></tr>'}</tbody></table></div>`)}
 async function recordReturn(id){const condition=prompt('Return condition: Good, Damaged, or Needs maintenance','Good');if(!condition)return;let f=new FormData();f.append('action','return');f.append('id',id);f.append('condition',condition);let x=await api('api/reservations.php',{method:'POST',body:f});if(!x.success){alert(x.message);return}reservations()}async function decision(id,a){const prompts={approve:'Approve this reservation?',reject:'Reject this reservation?',cancel:'Cancel this reservation? It will remain in reservation history.'};if(!confirm(prompts[a]))return;let f=new FormData();f.append('action',a);f.append('id',id);let x=await api('api/reservations.php?action='+encodeURIComponent(a),{method:'POST',body:f});if(!x.success){alert('Ã¢ÂÅ’ '+(x.message||'Unknown server error'));return}alert('Ã¢Å“â€¦ '+x.message);reservations()}
 async function reports(){const [d,r,t]=await Promise.all([api('api/dashboard.php'),api('api/reservations.php?action=all'),api('api/trucks.php?action=list')]);const rows=r.reservations,stats=d.stats,counts=['Approved','Pending','Rented','Overdue','Returned','Cancelled','Rejected'].map(s=>[s,rows.filter(x=>x.status===s).length]),max=Math.max(1,...counts.map(c=>c[1])),today=localDate(),reservedFleet=new Set(rows.filter(x=>x.status==='Approved'&&x.end_date>=today).map(x=>String(x.truck_id))),utilization=stats['Total Trucks']?Math.round((reservedFleet.size/stats['Total Trucks'])*100):0;set(pageHeading('Reports','Fleet utilization and reservation performance.','<button class="primary" onclick="downloadReport()">Export CSV</button> <button class="primary" onclick="print()">Print Report</button>')+`<div class="stat-grid report-stat-grid">${[['Total Reservations',stats.Reservations,'chart'],['Approved Reservations',counts[0][1],'calendar'],['Pending Reservations',counts[1][1],'clock'],['Cancelled Reservations',counts[2][1],'calendar']].map(c=>`<article class="stat-card"><div class="stat-top"><span>${c[0]}</span><span class="stat-icon">${icon(c[2])}</span></div><strong>${c[1]}</strong></article>`).join('')}</div><div class="dashboard-grid"><section class="panel"><h3>Reservation Status Summary</h3><div class="report-bars">${counts.map(([name,count])=>`<div class="report-bar-row"><span>${name}</span><div class="report-bar-track"><div class="report-bar-fill" style="width:${Math.round(count/max*100)}%"></div></div><strong>${count}</strong></div>`).join('')}</div></section><section class="panel"><h3>Fleet Utilization</h3><div class="stat-card" style="border:0;padding:4px 0;box-shadow:none"><div class="stat-top"><span>Fleet with current or upcoming approved bookings</span><span class="stat-icon">${icon('truck')}</span></div><strong>${utilization}%</strong></div><p style="color:#64748b">Based on ${stats['Total Trucks']} trucks and ${reservedFleet.size} distinct trucks with an approved reservation still in progress or upcoming.</p><h3>Maintenance Trucks Ã‚Â· ${stats.Maintenance}</h3>${t.trucks.filter(x=>x.status==='Maintenance').map(x=>`<div class="summary-row"><span>${esc(x.truck_code)} Ã‚Â· ${esc(x.plate_number)}</span>${statusBadge('Maintenance')}</div>`).join('')||'<p class="empty-state">No trucks currently under maintenance.</p>'}</section></div>`)}
