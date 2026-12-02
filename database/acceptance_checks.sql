@@ -4,7 +4,8 @@ USE truck_rental;
 SELECT COUNT(*) AS duplicate_active_overlaps
 FROM reservations a JOIN reservations b
   ON a.truck_id=b.truck_id AND a.id<b.id
- AND a.start_date<=b.end_date AND a.end_date>=b.start_date
+ AND TIMESTAMP(a.start_date,a.start_time)<TIMESTAMP(b.end_date,b.end_time)
+ AND TIMESTAMP(b.start_date,b.start_time)<TIMESTAMP(a.end_date,a.end_time)
 WHERE a.status IN ('Pending','Approved','Rented','Overdue')
   AND b.status IN ('Pending','Approved','Rented','Overdue');
 
