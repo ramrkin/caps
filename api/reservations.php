@@ -18,9 +18,15 @@ function validDate($date){
   $d=DateTime::createFromFormat('!Y-m-d',$date);
   return $d && $d->format('Y-m-d')===$date;
 }
-function conflict($pdo,$truck,$start,$end,$ignore=0){
-  $q=$pdo->prepare("SELECT COUNT(*) FROM reservations WHERE truck_id=? AND id<>? AND status IN ('Pending','Approved','Rented','Overdue') AND start_date<=? AND end_date>=?");
-  $q->execute([$truck,$ignore,$end,$start]); return (int)$q->fetchColumn()>0;
+function validTime($time){return (bool)preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/',$time);}
+function futureStart($date,$time){
+  $zone=new DateTimeZone('Asia/Manila');
+  $start=DateTimeImmutable::createFromFormat('!Y-m-d H:i',$date.' '.$time,$zone);
+  return $start && $start>new DateTimeImmutable('now',$zone);
+}
+function conflict($pdo,$truck,$start,$startTime,$end,$endTime,$ignore=0){
+  $q=$pdo->prepare("SELECT COUNT(*) FROM reservations WHERE truck_id=? AND id<>? AND status IN ('Pending','Approved','Rented','Overdue') AND TIMESTAMP(start_date,start_time)<TIMESTAMP(?,?) AND TIMESTAMP(end_date,end_time)>TIMESTAMP(?,?)");
+  $q->execute([$truck,$ignore,$end,$endTime,$start,$startTime]); return (int)$q->fetchColumn()>0;
 }
 function notifyUser($pdo,$user,$event,$title,$message,$reservation=null){
   $q=$pdo->prepare('INSERT INTO notifications(user_id,event_type,title,message,reservation_id) VALUES(?,?,?,?,?)');
@@ -34,10 +40,11 @@ $action=strtolower(trim($_POST['action']??$_GET['action']??''));
 
 if($action==='check'){
   if(empty($_SESSION['user_id'])) respond(['success'=>false,'message'=>'Please log in.'],401);
-  $truck=(int)($_GET['truck_id']??0); $start=trim($_GET['start_date']??''); $end=trim($_GET['end_date']??'');
-  if($truck<1||!validDate($start)||!validDate($end)||$start>$end) respond(['success'=>false,'message'=>'Enter a valid truck and date range.'],422);
+  $truck=(int)($_GET['truck_id']??0); $start=trim($_GET['start_date']??''); $end=trim($_GET['end_date']??'');$startTime=trim($_GET['start_time']??'');$endTime=trim($_GET['end_time']??'');
+  if($truck<1||!validDate($start)||!validDate($end)||!validTime($startTime)||!validTime($endTime)||$start>$end||($start===$end&&$startTime>=$endTime)) respond(['success'=>false,'message'=>'Enter valid start and end dates and times.'],422);
+  if(!futureStart($start,$startTime)) respond(['success'=>false,'message'=>'Reservation start date and time must be in the future.'],422);
   $q=$pdo->prepare('SELECT status FROM trucks WHERE id=?'); $q->execute([$truck]); $t=$q->fetch();
-  respond(['success'=>true,'available'=>($t && $t['status']!=='Maintenance' && !conflict($pdo,$truck,$start,$end))]);
+  respond(['success'=>true,'available'=>($t && $t['status']!=='Maintenance' && !conflict($pdo,$truck,$start,$startTime,$end,$endTime))]);
 }
 if(empty($_SESSION['user_id'])) respond(['success'=>false,'message'=>'Please log in.'],401);
 $role=$_SESSION['role']??''; $user=(int)$_SESSION['user_id'];
@@ -80,7 +87,7 @@ if($action==='restore_user'){
 }
 if($action==='user_history'){
   if($role!=='admin') respond(['success'=>false,'message'=>'Admin access required.'],403);
-  $q=$pdo->prepare('SELECT r.id,r.truck_id,t.truck_code,r.start_date,r.end_date,r.purpose,r.status,r.created_at FROM reservations r JOIN trucks t ON t.id=r.truck_id WHERE r.user_id=? ORDER BY r.created_at DESC LIMIT 100');$q->execute([(int)($_GET['user_id']??0)]);
+  $q=$pdo->prepare('SELECT r.id,r.truck_id,t.truck_code,r.start_date,r.start_time,r.end_date,r.end_time,r.purpose,r.status,r.created_at FROM reservations r JOIN trucks t ON t.id=r.truck_id WHERE r.user_id=? ORDER BY r.created_at DESC LIMIT 100');$q->execute([(int)($_GET['user_id']??0)]);
   respond(['success'=>true,'reservations'=>$q->fetchAll()]);
 }
 
@@ -88,13 +95,14 @@ if($action==='create'){
   if($role!=='customer') respond(['success'=>false,'message'=>'Customer access required.'],403);
   $key=trim($_POST['idempotency_key']??'');
   if(!preg_match('/^[a-f0-9-]{32,80}$/i',$key)){recordAttempt($pdo,$user,'invalid','Missing or malformed idempotency key',null,422,'Refresh the reservation form and try again.');respond(['success'=>false,'message'=>'Refresh the reservation form and try again.'],422);}
-  $truck=(int)($_POST['truck_id']??0); $start=trim($_POST['start_date']??''); $end=trim($_POST['end_date']??'');
+  $truck=(int)($_POST['truck_id']??0); $start=trim($_POST['start_date']??''); $end=trim($_POST['end_date']??'');$startTime=trim($_POST['start_time']??'');$endTime=trim($_POST['end_time']??'');
   $purpose=trim($_POST['purpose']??''); $pickup=trim($_POST['pickup_location']??''); $destination=trim($_POST['destination']??''); $contact=trim($_POST['contact_number']??''); $notes=trim($_POST['notes']??'');
-  if($truck<1||!$purpose||!$pickup||!$destination||!$contact||!validDate($start)||!validDate($end)){recordAttempt($pdo,$user,'invalid','Missing required fields or malformed dates',null,422,'Complete all required fields and enter valid dates.');respond(['success'=>false,'message'=>'Complete all required fields and enter valid dates.'],422);}
-  if($start>$end){recordAttempt($pdo,$user,'invalid','End date precedes start date',null,422,'End Date must be on or after Start Date.');respond(['success'=>false,'message'=>'End Date must be on or after Start Date.'],422);}
+  if($truck<1||!$purpose||!$pickup||!$destination||!$contact||!validDate($start)||!validDate($end)||!validTime($startTime)||!validTime($endTime)){recordAttempt($pdo,$user,'invalid','Missing required fields or malformed date/time',null,422,'Complete all required fields and enter valid dates and times.');respond(['success'=>false,'message'=>'Complete all required fields and enter valid dates and times.'],422);}
+  if(!futureStart($start,$startTime)){recordAttempt($pdo,$user,'invalid','Reservation start is in the past',null,422,'Choose a reservation start date and time in the future.');respond(['success'=>false,'message'=>'Choose a reservation start date and time in the future.'],422);}
+  if($start>$end||($start===$end&&$startTime>=$endTime)){recordAttempt($pdo,$user,'invalid','Reservation end is not after its start',null,422,'The end date and time must be after the start date and time.');respond(['success'=>false,'message'=>'The end date and time must be after the start date and time.'],422);}
   if(!preg_match('/^(09\d{9}|\+639\d{9}|639\d{9})$/',preg_replace('/[\s-]/','',$contact))){recordAttempt($pdo,$user,'invalid','Invalid contact number submitted',null,422,'Please enter a valid Philippine mobile number.');respond(['success'=>false,'message'=>'Please enter a valid Philippine mobile number.'],422);}
-  $hash=hash('sha256',json_encode([$truck,$start,$end,$purpose,$pickup,$destination,$contact,$notes]));
-  $scheduleHash=hash('sha256',json_encode([$truck,$start,$end]));
+  $hash=hash('sha256',json_encode([$truck,$start,$startTime,$end,$endTime,$purpose,$pickup,$destination,$contact,$notes]));
+  $scheduleHash=hash('sha256',json_encode([$truck,$start,$startTime,$end,$endTime]));
   try{
     $pdo->beginTransaction();
     // Lock the account first so simultaneous requests by the same user serialize.
@@ -117,17 +125,17 @@ if($action==='create'){
     }
     $q=$pdo->prepare('SELECT id,status FROM trucks WHERE id=? FOR UPDATE'); $q->execute([$truck]); $t=$q->fetch();
     if(!$t || $t['status']==='Maintenance') { $message=!$t?'Selected truck was not found.':'This truck is under maintenance.';recordAttempt($pdo,$user,'unavailable',$message,null,422,$message,$key,$hash,$scheduleHash);$pdo->commit();respond(['success'=>false,'message'=>$message],422); }
-    $duplicate=$pdo->prepare("SELECT id FROM reservations WHERE user_id=? AND truck_id=? AND start_date=? AND end_date=? AND status IN ('Pending','Approved','Rented','Overdue') LIMIT 1");$duplicate->execute([$user,$truck,$start,$end]);
+    $duplicate=$pdo->prepare("SELECT id FROM reservations WHERE user_id=? AND truck_id=? AND start_date=? AND start_time=? AND end_date=? AND end_time=? AND status IN ('Pending','Approved','Rented','Overdue') LIMIT 1");$duplicate->execute([$user,$truck,$start,$startTime,$end,$endTime]);
     if($duplicateId=$duplicate->fetchColumn()){$message='You already have a reservation for these dates. Please check your existing reservations.';recordAttempt($pdo,$user,'duplicate','Repeated active reservation request',(int)$duplicateId,409,$message,$key,$hash,$scheduleHash);$pdo->commit();respond(['success'=>false,'message'=>$message],409);}
-    $own=$pdo->prepare("SELECT id FROM reservations WHERE user_id=? AND status IN ('Pending','Approved','Rented','Overdue') AND start_date<=? AND end_date>=? LIMIT 1");$own->execute([$user,$end,$start]);
+    $own=$pdo->prepare("SELECT id FROM reservations WHERE user_id=? AND status IN ('Pending','Approved','Rented','Overdue') AND TIMESTAMP(start_date,start_time)<TIMESTAMP(?,?) AND TIMESTAMP(end_date,end_time)>TIMESTAMP(?,?) LIMIT 1");$own->execute([$user,$end,$endTime,$start,$startTime]);
     if($ownId=$own->fetchColumn()){$message='You already have a reservation that overlaps those dates. Please choose another date range.';recordAttempt($pdo,$user,'conflict','Overlapping reservation for same customer',(int)$ownId,409,$message,$key,$hash,$scheduleHash);$pdo->commit();respond(['success'=>false,'message'=>$message],409);}
-    if(conflict($pdo,$truck,$start,$end)) {
+    if(conflict($pdo,$truck,$start,$startTime,$end,$endTime)) {
       $next=$pdo->prepare("SELECT DATE_ADD(MAX(end_date),INTERVAL 1 DAY) FROM reservations WHERE truck_id=? AND status IN ('Pending','Approved','Rented','Overdue') AND start_date<=? AND end_date>=?");
       $next->execute([$truck,$end,$start]); $nextDate=$next->fetchColumn();
       $message='Your selected schedule is no longer available. Please choose another date or truck.';recordAttempt($pdo,$user,'conflict','Truck date range already reserved',null,409,$message,$key,$hash,$scheduleHash);$pdo->commit();respond(['success'=>false,'message'=>$message,'next_available_date'=>$nextDate],409);
     }
-    $q=$pdo->prepare("INSERT INTO reservations(user_id,truck_id,start_date,end_date,purpose,pickup_location,destination,contact_number,notes,status) VALUES(?,?,?,?,?,?,?,?,?,'Pending')");
-    $q->execute([$user,$truck,$start,$end,$purpose,$pickup,$destination,$contact,$notes]); $id=(int)$pdo->lastInsertId();
+    $q=$pdo->prepare("INSERT INTO reservations(user_id,truck_id,start_date,start_time,end_date,end_time,purpose,pickup_location,destination,contact_number,notes,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,'Pending')");
+    $q->execute([$user,$truck,$start,$startTime,$end,$endTime,$purpose,$pickup,$destination,$contact,$notes]); $id=(int)$pdo->lastInsertId();
     recordAttempt($pdo,$user,'created',null,$id,200,'Reservation submitted successfully.',$key,$hash,$scheduleHash);
     notifyAdmins($pdo,'reservation_pending','New reservation request','A customer submitted a reservation request for truck '.$truck.'.',$id);
     $pdo->commit(); respond(['success'=>true,'id'=>$id]);
@@ -165,8 +173,8 @@ if(in_array($action,['approve','reject','cancel','rent','return'],true)){
     $event=$action; $title=''; $message='';
     if($action==='approve'){
       if($r['status']!=='Pending'){ $pdo->rollBack();respond(['success'=>false,'message'=>'Only pending reservations can be approved.'],409); }
-      if($r['truck_status']==='Maintenance'||conflict($pdo,$r['truck_id'],$r['start_date'],$r['end_date'],$id)){ $pdo->rollBack();respond(['success'=>false,'message'=>'The truck is unavailable for those dates.'],409); }
-      $pdo->prepare("UPDATE reservations SET status='Approved' WHERE id=?")->execute([$id]); $title='Booking confirmed'; $message='Your reservation for '.$r['start_date'].' to '.$r['end_date'].' was approved.';
+      if($r['truck_status']==='Maintenance'||conflict($pdo,$r['truck_id'],$r['start_date'],$r['start_time'],$r['end_date'],$r['end_time'],$id)){ $pdo->rollBack();respond(['success'=>false,'message'=>'The truck is unavailable for those dates and times.'],409); }
+      $pdo->prepare("UPDATE reservations SET status='Approved' WHERE id=?")->execute([$id]); $title='Booking confirmed'; $message='Your reservation for '.$r['start_date'].' '.$r['start_time'].' to '.$r['end_date'].' '.$r['end_time'].' was approved.';
     }elseif($action==='reject'||$action==='cancel'){
       if(!in_array($r['status'],['Pending','Approved'],true)){ $pdo->rollBack();respond(['success'=>false,'message'=>'This reservation cannot be changed.'],409); }
       $new=$action==='reject'?'Rejected':'Cancelled'; $pdo->prepare('UPDATE reservations SET status=? WHERE id=?')->execute([$new,$id]); $title='Reservation '.$new; $message='Your reservation was '.$new.'.';

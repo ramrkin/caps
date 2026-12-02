@@ -1,6 +1,6 @@
 # Acceptance runbook
 
-Run against a disposable database after importing `database/schema.sql`, applying `database/rental_tracking_update.sql` if needed, and applying `database/booking_abuse_update.sql`. Use two customer accounts and an admin account. Keep two trucks available and choose future dates. Do not run against production data.
+Run against a disposable database after importing `database/schema.sql`, applying `database/rental_tracking_update.sql` if needed, then `database/reservation_time_update.sql` and `database/booking_abuse_update.sql`. Use two customer accounts and an admin account. Keep two trucks available and choose future dates. Do not run against production data.
 
 1. **Concurrent last truck:** submit the same truck and dates from both customer sessions at nearly the same time. Expected: one pending reservation succeeds, the other receives HTTP 409, and the overlap count in `database/acceptance_checks.sql` remains zero.
 2. **Available truck:** submit a valid reservation. Expected: it is pending and no longer appears for overlapping date searches.
@@ -19,5 +19,6 @@ Run against a disposable database after importing `database/schema.sql`, applyin
 14. **Repeated cancellation review:** cancel the configured threshold of reservations within 30 days (default 3). Expected the user to appear in Booking Safety for review, without a permanent ban.
 15. **Administrator review/restriction:** mark an event reviewed, temporarily restrict a customer, confirm that their create request is rejected, restore the account, and confirm booking works again. Confirm all actions require a valid CSRF token and admin role.
 16. **Legitimate multiple bookings:** one customer books separate, non-overlapping periods. Expected both requests succeed, subject to the configured rate limit.
+17. **Same-day time slots:** reserve a truck from 08:00 to 10:00 on a date. A second user may reserve the same truck from 10:00 to 12:00 that day; a request from 09:59 to 11:00 must fail. Existing date-only bookings should block all times on their booked dates.
 
 Run `database/acceptance_checks.sql` after the scenarios. Booking accuracy target is 100% (zero overlapping active reservations per truck); transaction closure checks should be zero. Measure response and polling latency in the browser network panel; target is <=3 seconds. These checks require a running MySQL database and authenticated browser sessions; they are not executed automatically by the app.
